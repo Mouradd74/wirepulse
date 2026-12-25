@@ -110,6 +110,32 @@ api <-> db "SQL" flow=dash curve=ortho
 
 describe("layoutDiagram", () => {
   for (const direction of ["LR", "TB"]) {
+    it(`keeps non-members outside the group box during ${direction} sweeps`, () => {
+      const { spec } = parseDiagram(`
+direction: ${direction}
+group g "Group"
+node a0 "A0" group=g
+node a1 "A1" group=g
+node a2 "A2"
+node b0 "B0" group=g
+node b1 "B1" group=g
+node b2 "B2"
+a0 -> b0
+a0 -> b1
+a1 -> b2
+a2 -> b1
+`);
+      const { nodes, groups: [box] } = layoutDiagram(spec);
+      for (const id of ["a2", "b2"]) {
+        const node = nodes.find((n) => n.node.id === id)!;
+        assert.ok(
+          node.x + node.width <= box.x || node.x >= box.x + box.width ||
+          node.y + node.height <= box.y || node.y >= box.y + box.height,
+          `${id} overlaps group g`
+        );
+      }
+    });
+
     it(`reduces adjacent edge crossings deterministically in ${direction}`, () => {
       const { spec } = parseDiagram(`
 direction: ${direction}

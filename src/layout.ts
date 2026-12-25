@@ -9,6 +9,8 @@ import type {
 } from "./types.js";
 import { MIN_NODE_W, NODE_H_1, measureNode } from "./text-metrics.js";
 
+type MovableBlock = { nodes: DiagramNode[]; slots: number[] };
+
 const GAP_X = 112;
 const GAP_Y = 52;
 const PAD_X = 48;
@@ -119,7 +121,7 @@ export function layoutDiagram(spec: DiagramSpec): LayoutResult {
 
   // Sort nodes within each layer using barycenter of upstream neighbors (reduces crossings)
   const assignedCross = new Map<string, number>();
-  const movableLayers: { nodes: DiagramNode[]; slots: number[] }[] = [];
+  const movableBlocks: MovableBlock[] = [];
   const original = new Map<string, number>();
 
   for (const layer of sortedLayers) {
@@ -150,31 +152,37 @@ export function layoutDiagram(spec: DiagramSpec): LayoutResult {
       if (explicit !== undefined) {
         used.add(explicit);
         assignedCross.set(n.id, explicit);
+        original.set(n.id, explicit);
       }
     }
-    const free: number[] = [];
-    const nodes: DiagramNode[] = [];
+    // Preserve the forward pass's group slots across layers. Even moving a
+    // whole group in one layer can stretch its box over nodes in another.
+    const byGroup = new Map<string | undefined, MovableBlock>();
     let cursor = 0;
     for (const n of bucket) {
       if (assignedCross.has(n.id)) continue;
       while (used.has(cursor)) cursor++;
-      free.push(cursor);
-      nodes.push(n);
+      const block = byGroup.get(n.group) ?? { nodes: [], slots: [] };
+      block.slots.push(cursor);
+      byGroup.set(n.group, block);
       assignedCross.set(n.id, cursor);
       cursor++;
     }
 
-    if (nodes.length > 1) movableLayers.push({ nodes, slots: free });
-
-    // Score the input order too, reserving the same explicit slots.
-    let next = 0;
+    // Score input order within the same slots, leaving explicit positions fixed.
     for (const node of initialOrder) {
-      original.set(node.id, (isTB ? node.col : node.row) ?? free[next++]);
+      if (original.has(node.id)) continue;
+      const block = byGroup.get(node.group)!;
+      original.set(node.id, block.slots[block.nodes.length]);
+      block.nodes.push(node);
+    }
+    for (const block of byGroup.values()) {
+      if (block.nodes.length > 1) movableBlocks.push(block);
     }
   }
 
   const bestCross = minimizeCrossings(
-    spec, layers, movableLayers, incoming, outgoing, original, assignedCross
+    spec, layers, movableBlocks, incoming, outgoing, original, assignedCross
   );
 
   // Compute max cross count per layer so narrower layers are vertically centered nicely
@@ -378,7 +386,7 @@ export function layoutDiagram(spec: DiagramSpec): LayoutResult {
 function minimizeCrossings(
   spec: DiagramSpec,
   layers: Map<string, number>,
-  movableLayers: { nodes: DiagramNode[]; slots: number[] }[],
+  movableBlocks: MovableBlock[],
   incoming: Map<string, string[]>,
   outgoing: Map<string, string[]>,
   original: Map<string, number>,
@@ -407,13 +415,13 @@ function minimizeCrossings(
   }
 
   // The first forward pass above counts toward the eight-sweep budget.
-  const reversed = movableLayers.slice().reverse();
+  const reversed = movableBlocks.slice().reverse();
   let stable = 0;
   for (let pass = 1; pass < 8 && minimum > 0 && stable < 2; pass++) {
     const backward = pass % 2 === 1;
     const neighbors = backward ? outgoing : incoming;
     let changed = false;
-    for (const { nodes, slots } of backward ? reversed : movableLayers) {
+    for (const { nodes, slots } of backward ? reversed : movableBlocks) {
       const scores = new Map(
         nodes.map((n) => [n.id, averageNeighborPos(n.id, neighbors, assignedCross)])
       );
