@@ -109,6 +109,69 @@ api <-> db "SQL" flow=dash curve=ortho
 });
 
 describe("layoutDiagram", () => {
+  for (const direction of ["LR", "TB"]) {
+    it(`reduces adjacent edge crossings deterministically in ${direction}`, () => {
+      const { spec } = parseDiagram(`
+direction: ${direction}
+group clients "Clients"
+node a "A" group=clients
+node b "B" group=clients
+node c "C" group=clients
+node d "D" group=clients
+node e "E" group=clients
+node f "F" group=clients
+node x "X"
+node y "Y"
+node z "Z"
+a -> x
+b -> y
+c -> z
+d -> x
+e -> y
+f -> z
+`);
+      const layout = layoutDiagram(spec);
+      assert.deepEqual(layoutDiagram(spec), layout);
+      const cross = (id: string) => {
+        const node = layout.nodes.find((n) => n.node.id === id)!;
+        return direction === "LR" ? node.row : node.col;
+      };
+      // The original forward pass leaves b-d, c-d and c-e crossing.
+      let crossings = 0;
+      for (const [i, a] of spec.edges.entries()) {
+        for (const b of spec.edges.slice(i + 1)) {
+          if ((cross(a.from) - cross(b.from)) * (cross(a.to) - cross(b.to)) < 0) crossings++;
+        }
+      }
+      assert.equal(crossings, 0);
+      assert.equal(layout.nodes.filter((n) => n.node.group === "clients").length, 6);
+    });
+  }
+
+  it("keeps the geometry of a simple chain and respects pinned positions", () => {
+    const { spec } = parseDiagram(`
+node a "A"
+node b "B"
+node c "C"
+a -> b
+b -> c
+`);
+    assert.deepEqual(layoutDiagram(spec).nodes.map((n) => [n.x, n.y]), [
+      [48, 36], [364, 36], [680, 36],
+    ]);
+    const pinned = parseDiagram(`
+node a "A" row=0
+node b "B" row=1
+node c "C" col=1 row=0
+node d "D" col=1 row=1
+a -> d
+b -> c
+`);
+    assert.deepEqual(layoutDiagram(pinned.spec).nodes.map((n) => [n.col, n.row]), [
+      [0, 0], [0, 1], [1, 0], [1, 1],
+    ]);
+  });
+
   it("handles cyclic graphs without infinite loops and computes group bounds", () => {
     const { spec } = parseDiagram(`
 group g1 "Ring" color=cyan
